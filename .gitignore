@@ -1,0 +1,21 @@
+# WorkBuddy / IDE / OS local files
+.workbuddy/
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Logs, caches and generated local artifacts
+*.log
+output/
+.playwright-cli/
+.playwright-mcp/
+__pycache__/
+*.pyc
+.pnpm-store/
+
+# Build outputs and dependencies (subprojects also carry their own .gitignore)
+frontend/dist/
+frontend/node_modules/
+**/target/

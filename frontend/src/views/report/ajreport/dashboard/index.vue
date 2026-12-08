@@ -1,0 +1,270 @@
+<template>
+  <ContentWrap>
+    <!-- 搜索工作栏 -->
+    <el-form
+      class="-mb-15px"
+      :model="queryParams"
+      ref="queryFormRef"
+      :inline="true"
+      label-width="68px"
+    >
+      <el-form-item label="名称" prop="name">
+        <el-input
+          v-model="queryParams.name"
+          placeholder="名称"
+          clearable
+          class="!w-240px"
+          @keyup.enter="handleQuery"
+        />
+      </el-form-item>
+      <el-form-item label="报表编码" prop="code">
+        <el-input
+          v-model="queryParams.code"
+          placeholder="报表编码"
+          clearable
+          class="!w-240px"
+          @keyup.enter="handleQuery"
+        />
+      </el-form-item>
+      <el-form-item>
+        <el-button @click="handleQuery"><Icon icon="ep:search" class="mr-5px" /> 查询</el-button>
+        <el-button @click="resetQuery"><Icon icon="ep:refresh" class="mr-5px" /> 重置</el-button>
+        <el-button
+          type="primary"
+          plain
+          @click="openForm('create')"
+          v-hasPermi="['report:aj:dashboard:create']"
+        >
+          <Icon icon="ep:plus" class="mr-5px" /> 新增
+        </el-button>
+      </el-form-item>
+    </el-form>
+  </ContentWrap>
+
+  <!-- 卡片列表 -->
+  <ContentWrap>
+    <div
+      v-loading="loading"
+      class="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] min-h-120px gap-20px"
+    >
+      <ReportCard
+        v-for="item in list"
+        :key="item.id"
+        :title="item.name"
+        :code="item.code"
+        icon="ep:picture"
+        :cover-url="item.picUrl"
+      >
+        {{ formatDate(item.updateTime) }}
+        <template #actions>
+          <el-button
+            link
+            type="primary"
+            @click="openReportPage(item, 'viewer')"
+            v-hasPermi="['report:aj:dashboard:query']"
+          >
+            <Icon icon="ep:view" class="mr-3px" /> 预览
+          </el-button>
+          <el-button
+            link
+            type="primary"
+            @click="openReportPage(item, 'designer')"
+            v-hasPermi="['report:aj:dashboard:design']"
+          >
+            <Icon icon="ep:edit" class="mr-3px" /> 设计
+          </el-button>
+          <el-dropdown
+            v-if="hasMoreAction"
+            trigger="click"
+            @command="(command) => handleCommand(command, item)"
+          >
+            <el-button type="primary" link><Icon icon="ep:d-arrow-right" /> 更多</el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item
+                  command="update"
+                  v-if="checkPermi([AJ_PERMISSION.DASHBOARD.update])"
+                >
+                  编辑
+                </el-dropdown-item>
+                <el-dropdown-item
+                  command="copy"
+                  v-if="checkPermi([AJ_PERMISSION.DASHBOARD.create])"
+                >
+                  复制
+                </el-dropdown-item>
+                <el-dropdown-item
+                  command="share"
+                  v-if="checkPermi([AJ_PERMISSION.DASHBOARD.share])"
+                >
+                  分享
+                </el-dropdown-item>
+                <el-dropdown-item
+                  command="delete"
+                  v-if="checkPermi([AJ_PERMISSION.DASHBOARD.delete])"
+                >
+                  删除
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+        </template>
+      </ReportCard>
+    </div>
+    <el-empty v-if="!loading && list.length === 0" description="暂无报表" />
+    <!-- 分页 -->
+    <el-pagination
+      v-show="total > 0"
+      v-model:current-page="queryParams.pageNo"
+      v-model:page-size="queryParams.pageSize"
+      :background="true"
+      :page-sizes="[8, 20, 50, 100]"
+      :total="total"
+      class="float-right mb-15px mt-15px"
+      layout="total, sizes, prev, pager, next, jumper"
+      @size-change="handleQuery"
+      @current-change="getList"
+    />
+  </ContentWrap>
+
+  <!-- 表单弹窗：添加/修改 -->
+  <DashboardForm ref="formRef" @success="getList" />
+  <!-- 复制弹窗 -->
+  <DashboardCopyForm ref="copyFormRef" @success="getList" />
+  <!-- 分享弹窗 -->
+  <ShareForm ref="shareFormRef" />
+</template>
+<script lang="ts" setup>
+import { formatDate } from '@/utils/formatTime'
+import { checkPermi } from '@/utils/permission'
+import * as DashboardApi from '@/api/report/ajreport/dashboard'
+import type { AjReportPageReqVO, AjReportVO } from '@/api/report/ajreport/report'
+import { AJ_PERMISSION, AJ_REPORT_TYPE } from '../utils/constants'
+import ReportCard from '../components/ReportCard.vue'
+import ShareForm from '../share/ShareForm.vue'
+import DashboardForm from './DashboardForm.vue'
+import DashboardCopyForm from './DashboardCopyForm.vue'
+
+defineOptions({ name: 'ReportAjDashboard' })
+
+const message = useMessage() // 消息弹窗
+const { t } = useI18n() // 国际化
+const router = useRouter() // 路由
+
+const loading = ref(true) // 列表的加载中
+const total = ref(0) // 列表的总条数
+const list = ref<AjReportVO[]>([]) // 列表的数据
+const queryParams = reactive<AjReportPageReqVO>({
+  pageNo: 1,
+  pageSize: 8,
+  name: undefined,
+  code: undefined
+})
+const queryFormRef = ref() // 搜索的表单
+
+/** 查询列表 */
+const getList = async () => {
+  loading.value = true
+  try {
+    const data = await DashboardApi.getDashboardPage({
+      ...queryParams,
+      type: AJ_REPORT_TYPE.DASHBOARD
+    })
+    list.value = data.list
+    total.value = data.total
+  } finally {
+    loading.value = false
+  }
+}
+
+/** 搜索按钮操作 */
+const handleQuery = () => {
+  queryParams.pageNo = 1
+  getList()
+}
+
+/** 重置按钮操作 */
+const resetQuery = () => {
+  queryFormRef.value.resetFields()
+  handleQuery()
+}
+
+/** 添加/修改操作 */
+const formRef = ref() // 表单 Ref
+const openForm = (type: string, id?: number) => {
+  formRef.value.open(type, id)
+}
+
+/** 复制操作 */
+const copyFormRef = ref() // 复制表单 Ref
+
+/** 在新窗口打开预览、设计页 */
+const openReportPage = (row: { code: string }, page: 'viewer' | 'designer') => {
+  const route = router.resolve({
+    path: `/report/aj/dashboard/${page}`,
+    query: { reportCode: row.code }
+  })
+  window.open(route.href, '_blank')
+}
+
+/** 「更多」里至少有一个有权限的操作时才显示 */
+const hasMoreAction = computed(() =>
+  checkPermi([
+    AJ_PERMISSION.DASHBOARD.update,
+    AJ_PERMISSION.DASHBOARD.create,
+    AJ_PERMISSION.DASHBOARD.share,
+    AJ_PERMISSION.DASHBOARD.delete
+  ])
+)
+
+/** 更多操作 */
+const handleCommand = (command: string, row: AjReportVO) => {
+  switch (command) {
+    case 'update':
+      openForm('update', row.id)
+      break
+    case 'copy':
+      copyFormRef.value.open(row)
+      break
+    case 'share':
+      openShare(row)
+      break
+    case 'delete':
+      handleDelete(row)
+      break
+  }
+}
+
+/** 分享操作 */
+const shareFormRef = ref() // 分享表单 Ref
+const openShare = (row: AjReportVO) => {
+  shareFormRef.value.open({
+    reportCode: row.code,
+    reportName: row.name,
+    reportType: AJ_REPORT_TYPE.DASHBOARD
+  })
+}
+
+/** 删除操作 */
+const handleDelete = async (row: AjReportVO) => {
+  try {
+    // 删除的二次确认：后端连带删除大屏内容，并同时撤销该大屏的全部分享
+    await message.delConfirm(
+      `是否确认删除大屏「${row.name}」？删除会同时撤销该大屏的全部分享，分享链接将无法访问。`
+    )
+    // 发起删除
+    await DashboardApi.deleteDashboard(row.id!)
+    message.success(t('common.delSuccess'))
+    // 刷新列表：删除当前页最后一张卡片时，回到上一页
+    if (list.value.length === 1 && queryParams.pageNo && queryParams.pageNo > 1) {
+      queryParams.pageNo--
+    }
+    await getList()
+  } catch {}
+}
+
+/** 初始化 */
+onMounted(() => {
+  getList()
+})
+</script>
